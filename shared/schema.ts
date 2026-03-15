@@ -1,20 +1,30 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
-import { createInsertSchema } from "drizzle-zod";
-import { z } from "zod";
+import { pgTable, text, varchar, bigint, primaryKey } from "drizzle-orm/pg-core";
 
-export const users = pgTable("users", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+export const fcUsers = pgTable("fc_users", {
+  cryptId: varchar("crypt_id", { length: 50 }).primaryKey(),
+  passwordHash: text("password_hash").notNull(),
+  frequencyKey: varchar("frequency_key", { length: 64 }).notNull().unique(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+export const fcContacts = pgTable(
+  "fc_contacts",
+  {
+    userId: varchar("user_id", { length: 50 }).notNull(),
+    contactId: varchar("contact_id", { length: 50 }).notNull(),
+    addedAt: bigint("added_at", { mode: "number" }).notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.userId, t.contactId] }) })
+);
+
+export const fcMessages = pgTable("fc_messages", {
+  id: varchar("id", { length: 50 }).primaryKey(),
+  chatId: text("chat_id").notNull(),
+  senderId: varchar("sender_id", { length: 50 }).notNull(),
+  text: text("text").notNull(),
+  timestamp: bigint("timestamp", { mode: "number" }).notNull(),
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+export type FreqUser = typeof fcUsers.$inferSelect;
+export type FreqContact = typeof fcContacts.$inferSelect;
+export type FreqMessage = typeof fcMessages.$inferSelect;

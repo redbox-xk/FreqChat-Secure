@@ -59,7 +59,10 @@ export default function ProfileScreen() {
     setTimeout(() => setKeyVisible(false), 30000);
   };
 
-  const maskedKey = user.frequencyKey.substring(0, 8) + "••••••••••••••••••••••••••••••••••••••••••••••••" + user.frequencyKey.slice(-8);
+  const fKey = user.frequencyKey ?? "";
+  const maskedKey = fKey.length >= 16
+    ? fKey.substring(0, 8) + "••••••••••••••••••••••••••••••••••••••••••••••••" + fKey.slice(-8)
+    : "••••••••••••••••••••••••••••••••";
 
   const bgColor = avatarColor(user.cryptId);
 
@@ -112,7 +115,7 @@ export default function ProfileScreen() {
           </View>
 
           <Text style={styles.joinDate}>
-            Identity born {new Date(user.createdAt).toLocaleDateString(undefined, {
+            Identity born {new Date(user.createdAt ?? Date.now()).toLocaleDateString(undefined, {
               year: "numeric", month: "long", day: "numeric",
             })}
           </Text>
@@ -132,7 +135,7 @@ export default function ProfileScreen() {
             </View>
             <View style={styles.keyBox}>
               <Text style={styles.keyText} selectable={keyVisible}>
-                {keyVisible ? user.frequencyKey : maskedKey}
+                {keyVisible ? (fKey || "Key not available — log in with your frequency key") : maskedKey}
               </Text>
             </View>
             <View style={styles.keyActions}>

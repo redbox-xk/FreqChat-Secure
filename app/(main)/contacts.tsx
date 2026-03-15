@@ -15,8 +15,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Colors } from "@/constants/colors";
-import { useAuth, searchNetwork, FreqUser } from "@/context/AuthContext";
+import { useAuth } from "@/context/AuthContext";
 import { useChatContext } from "@/context/ChatContext";
+
+type SearchUser = { cryptId: string; createdAt?: number };
 
 function getInitials(cryptId: string): string {
   return cryptId.replace("id-", "").substring(0, 2).toUpperCase();
@@ -33,18 +35,18 @@ function avatarColor(cryptId: string): string {
 
 export default function ContactsScreen() {
   const { user } = useAuth();
-  const { contacts, loadContacts, addContact, removeContact, getOrCreateChat } = useChatContext();
+  const { contacts, refreshContacts, addContact, removeContact, getOrCreateChat, searchUsers } = useChatContext();
   const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<FreqUser[]>([]);
+  const [searchResults, setSearchResults] = useState<SearchUser[]>([]);
   const [searching, setSearching] = useState(false);
 
   const topInset = Platform.OS === "web" ? 67 : insets.top;
   const bottomInset = Platform.OS === "web" ? 34 : insets.bottom;
 
   useEffect(() => {
-    if (user) loadContacts(user.cryptId);
-  }, [user, loadContacts]);
+    if (user) refreshContacts();
+  }, [user, refreshContacts]);
 
   const handleSearch = useCallback(async (query: string) => {
     setSearchQuery(query);
@@ -54,17 +56,17 @@ export default function ContactsScreen() {
     }
     setSearching(true);
     try {
-      const results = await searchNetwork(query.trim());
+      const results = await searchUsers(query.trim());
       setSearchResults(results.filter((u) => u.cryptId !== user?.cryptId));
     } finally {
       setSearching(false);
     }
-  }, [user]);
+  }, [user, searchUsers]);
 
   const handleAddContact = async (cryptId: string) => {
     if (!user) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    await addContact(user.cryptId, cryptId);
+    await addContact(cryptId);
     setSearchQuery("");
     setSearchResults([]);
   };
@@ -72,13 +74,13 @@ export default function ContactsScreen() {
   const handleRemoveContact = async (cryptId: string) => {
     if (!user) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    await removeContact(user.cryptId, cryptId);
+    await removeContact(cryptId);
   };
 
   const handleOpenChat = async (cryptId: string) => {
     if (!user) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const chat = await getOrCreateChat(user.cryptId, cryptId);
+    const chat = await getOrCreateChat(cryptId);
     router.push({ pathname: "/chat/[id]", params: { id: chat.id } });
   };
 
@@ -126,7 +128,7 @@ export default function ContactsScreen() {
               <View style={styles.userInfo}>
                 <Text style={styles.userName}>{u.cryptId}</Text>
                 <Text style={styles.userJoined}>
-                  Joined {new Date(u.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })}
+                  {u.createdAt ? `Joined ${new Date(u.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })}` : "FreqChat user"}
                 </Text>
               </View>
               <View style={styles.actionBtns}>
@@ -185,7 +187,7 @@ export default function ContactsScreen() {
                 <View style={styles.userInfo}>
                   <Text style={styles.userName}>{item.cryptId}</Text>
                   <Text style={styles.userJoined}>
-                    Added {new Date(item.addedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                    Added {item.addedAt ? new Date(item.addedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "recently"}
                   </Text>
                 </View>
                 <View style={styles.actionBtns}>

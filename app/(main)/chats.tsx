@@ -85,15 +85,15 @@ function ChatItem({ chat, myId, onPress }: { chat: Chat; myId: string; onPress: 
 
 export default function ChatsScreen() {
   const { user } = useAuth();
-  const { chats, loadChats } = useChatContext();
+  const { chats, refreshChats } = useChatContext();
   const insets = useSafeAreaInsets();
 
   const topInset = Platform.OS === "web" ? 67 : insets.top;
   const bottomInset = Platform.OS === "web" ? 34 : insets.bottom;
 
   const load = useCallback(() => {
-    if (user) loadChats(user.cryptId);
-  }, [user, loadChats]);
+    if (user) refreshChats();
+  }, [user, refreshChats]);
 
   useEffect(() => {
     load();

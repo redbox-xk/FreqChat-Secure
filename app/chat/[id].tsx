@@ -19,7 +19,6 @@ import Animated, {
   useAnimatedStyle,
   withTiming,
   withSpring,
-  Easing,
 } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { Colors } from "@/constants/colors";
@@ -71,7 +70,7 @@ function LockScreen({
   onUnlock,
   contactName,
 }: {
-  onUnlock: (input: string) => boolean;
+  onUnlock: (input: string, isKey: boolean) => Promise<boolean>;
   contactName: string;
 }) {
   const [input, setInput] = useState("");
@@ -85,20 +84,20 @@ function LockScreen({
     transform: [{ translateX: shakeAnim.value }],
   }));
 
-  const handleUnlock = () => {
+  const handleUnlock = async () => {
+    if (!input.trim() || loading) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setLoading(true);
-    setTimeout(() => {
-      const success = onUnlock(input.trim());
-      setLoading(false);
-      if (!success) {
-        setError("Invalid credential");
-        setInput("");
-        shakeAnim.value = withSpring(0, { damping: 4, stiffness: 400 });
-        shakeAnim.value = withTiming(10, { duration: 60 });
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      }
-    }, 400);
+    setError("");
+    const success = await onUnlock(input.trim(), mode === "key");
+    setLoading(false);
+    if (!success) {
+      setError("Invalid credential");
+      setInput("");
+      shakeAnim.value = withTiming(10, { duration: 60 });
+      setTimeout(() => { shakeAnim.value = withSpring(0, { damping: 4, stiffness: 400 }); }, 200);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    }
   };
 
   return (
@@ -140,7 +139,7 @@ function LockScreen({
         </View>
 
         <Animated.View style={[styles.lockInputSection, shakeStyle]}>
-          <View style={[styles.lockInputWrap, error ? styles.lockInputWrapError : undefined]}>
+          <View style={[styles.lockInputWrap, !!error && styles.lockInputWrapError]}>
             <Ionicons
               name={mode === "password" ? "lock-closed-outline" : "key-outline"}
               size={18}
@@ -155,6 +154,7 @@ function LockScreen({
               secureTextEntry={mode === "password" && !showInput}
               autoCapitalize="none"
               autoCorrect={false}
+              onSubmitEditing={handleUnlock}
             />
             {mode === "password" && (
               <Pressable onPress={() => setShowInput(!showInput)}>
@@ -175,7 +175,11 @@ function LockScreen({
           )}
 
           <Pressable
-            style={({ pressed }) => [styles.unlockBtn, pressed && { opacity: 0.85 }, !input && styles.unlockBtnDisabled]}
+            style={({ pressed }) => [
+              styles.unlockBtn,
+              pressed && { opacity: 0.85 },
+              (!input || loading) && styles.unlockBtnDisabled,
+            ]}
             onPress={handleUnlock}
             disabled={!input || loading}
           >
@@ -203,14 +207,14 @@ function LockScreen({
 
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { user, verifySession, verifySessionKey } = useAuth();
-  const { getMessages, sendMessage, unlockedChatIds, unlockChat } = useChatContext();
+  const { user, verifyCredential } = useAuth();
+  const { getMessages, sendMessage, unlockedChatIds, unlockChat, subscribeToChat } = useChatContext();
   const insets = useSafeAreaInsets();
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState("");
   const [sending, setSending] = useState(false);
-  const [loadingMsgs, setLoadingMsgs] = useState(true);
+  const [loadingMsgs, setLoadingMsgs] = useState(false);
 
   const isUnlocked = unlockedChatIds.has(id || "");
   const contactId = id ? getOtherParticipant(id, user?.cryptId || "") : "";
@@ -220,31 +224,29 @@ export default function ChatScreen() {
 
   const loadMessages = useCallback(async () => {
     if (!id) return;
+    setLoadingMsgs(true);
     const msgs = await getMessages(id);
     setMessages(msgs);
     setLoadingMsgs(false);
   }, [id, getMessages]);
 
   useEffect(() => {
+    if (!isUnlocked || !id) return;
     loadMessages();
-  }, [loadMessages]);
+    const unsub = subscribeToChat(id, (msg: Message) => {
+      setMessages((prev) => [...prev, msg]);
+    });
+    return unsub;
+  }, [isUnlocked, id]);
 
-  useEffect(() => {
-    if (isUnlocked) {
-      loadMessages();
-    }
-  }, [isUnlocked]);
-
-  const handleUnlock = (credential: string): boolean => {
+  const handleUnlock = async (credential: string, isKey: boolean): Promise<boolean> => {
     if (!user || !id) return false;
-    const byPassword = verifySession(credential);
-    const byKey = verifySessionKey(credential);
-    if (byPassword || byKey) {
+    const valid = await verifyCredential(credential, isKey);
+    if (valid) {
       unlockChat(id);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      return true;
     }
-    return false;
+    return valid;
   };
 
   const handleSend = async () => {
@@ -254,9 +256,7 @@ export default function ChatScreen() {
     setInputText("");
     setSending(true);
     try {
-      await sendMessage(id, user.cryptId, text);
-      const updated = await getMessages(id);
-      setMessages(updated);
+      await sendMessage(id, text);
     } finally {
       setSending(false);
     }
@@ -321,12 +321,9 @@ export default function ChatScreen() {
               data={sortedMessages}
               keyExtractor={(item) => item.id}
               inverted
-              contentContainerStyle={[
-                styles.msgList,
-                { paddingBottom: 16 },
-              ]}
+              contentContainerStyle={[styles.msgList, { paddingBottom: 16 }]}
               showsVerticalScrollIndicator={false}
-              scrollEnabled={!!sortedMessages.length}
+              scrollEnabled={sortedMessages.length > 0}
               ListEmptyComponent={
                 <View style={styles.emptyChat}>
                   <Ionicons name="chatbubbles-outline" size={36} color={Colors.silver} />
@@ -351,6 +348,7 @@ export default function ChatScreen() {
                 onChangeText={setInputText}
                 multiline
                 maxLength={2000}
+                onSubmitEditing={handleSend}
               />
               <Pressable
                 style={({ pressed }) => [
@@ -580,12 +578,8 @@ const styles = StyleSheet.create({
     gap: 8,
     alignItems: "flex-end",
   },
-  msgRowMe: {
-    justifyContent: "flex-end",
-  },
-  msgRowOther: {
-    justifyContent: "flex-start",
-  },
+  msgRowMe: { justifyContent: "flex-end" },
+  msgRowOther: { justifyContent: "flex-start" },
   msgAvatar: {
     width: 28,
     height: 28,
@@ -620,34 +614,21 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 4,
     borderWidth: 1,
     borderColor: Colors.surfaceBorder,
-    shadowColor: Colors.textPrimary,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 1,
   },
   bubbleText: {
     fontSize: 15,
     fontFamily: "Inter_400Regular",
     lineHeight: 22,
   },
-  bubbleTextMe: {
-    color: Colors.white,
-  },
-  bubbleTextOther: {
-    color: Colors.textPrimary,
-  },
+  bubbleTextMe: { color: Colors.white },
+  bubbleTextOther: { color: Colors.textPrimary },
   bubbleTime: {
     fontSize: 10,
     fontFamily: "Inter_400Regular",
     alignSelf: "flex-end",
   },
-  bubbleTimeMe: {
-    color: "rgba(255,255,255,0.65)",
-  },
-  bubbleTimeOther: {
-    color: Colors.textMuted,
-  },
+  bubbleTimeMe: { color: "rgba(255,255,255,0.65)" },
+  bubbleTimeOther: { color: Colors.textMuted },
   emptyChat: {
     flex: 1,
     alignItems: "center",
